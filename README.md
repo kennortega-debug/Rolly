@@ -1,54 +1,51 @@
-# 👟 Sistema de Gestión y Auditoría de Inventario - ROLLY
+# 👟 ROLLY — Gestión de inventario y ventas con MongoDB
 
-Proyecto académico de base de datos para una tienda dedicada a la venta de zapatillas. La solución administra productos, ventas, detalle de ventas, movimientos de inventario, alertas de reposición y auditoría mediante Oracle PL/SQL.
+Proyecto académico de una tienda de zapatillas. El repositorio conserva los scripts Oracle SQL/PLSQL de la evaluación anterior y añade una implementación documental MongoDB para la Evaluación Parcial N.º 3 (EP3).
 
-## 🎯 Objetivo del proyecto
+## Tecnología EP3
 
-Implementar una base de datos relacional para ROLLY que permita mantener un catálogo de zapatillas, controlar existencias y precios, registrar ventas y movimientos de inventario, detectar productos que requieren reposición y auditar cambios realizados sobre el catálogo.
+- **Base NoSQL:** MongoDB (modelo documental BSON).
+- **Shell:** mongosh.
+- **Base de datos:** `rolly`.
+- **Colecciones:** `productos`, `ventas`, `movimientos_inventario`, `alertas_reposicion`, `auditoria`.
 
-## 🛠️ Tecnologías
+## Contexto y reglas de negocio
 
-- **Motor de base de datos:** Oracle Database 12c o superior.
-- **Lenguaje:** SQL y PL/SQL.
-- **Herramienta recomendada:** Oracle SQL Developer.
-- **Moneda:** pesos chilenos (CLP).
+ROLLY administra un catálogo de zapatillas, existencias, ventas, movimientos de inventario, reposición y auditoría. Se conservan estas reglas: precio entre CLP $15.000 y $32.000; stock entre 10 y 100; talla entre 20 y 50; stock mínimo entre 10 y 30. Las alertas consideran stock <= 20 y urgencia alta cuando stock <= 15.
 
-## 📏 Reglas de negocio
+## Estructura
 
-- Cada producto tiene un identificador único (primary key).
-- Los productos corresponden a zapatillas.
-- El precio debe estar entre **$15.000 y $32.000**.
-- El stock debe estar entre **10 y 100 unidades**.
-- La talla debe estar entre 20 y 50.
-- Los descuentos no pueden dejar el precio bajo $15.000.
-- Una salida de inventario que deje menos de 10 unidades debe rechazarse o gestionarse mediante reposición.
-
-## 📂 Estructura del repositorio
-
-| Archivo | Descripción |
+| Ruta | Descripción |
 |---|---|
-| `01_tablas_rolly.sql` | Limpieza controlada, creación de tablas, relaciones, índices y carga inicial de 10 modelos de zapatillas. |
-| `02_bloque_plsql.sql` | Bloque anónimo con RECORD, VARRAY, cursores explícitos, ciclos y manejo de excepciones para detectar stock crítico. |
-| `03_objetos_plsql_ev2.sql` | Funciones, procedimientos almacenados, PACKAGE público/privado, triggers de fila y sentencia y pruebas integrales. |
+| `01_tablas_rolly.sql`, `02_bloque_plsql.sql`, `03_objetos_plsql_ev2.sql` | Implementación Oracle de la evaluación anterior; se mantienen como antecedente SQL. |
+| `mongodb/01_create_model.js` | Crea/actualiza colecciones, validadores JSON Schema e índices. |
+| `mongodb/02_seed_data.js` | Carga los diez productos iniciales de forma repetible (upsert). |
+| `mongodb/03_crud_demo.js` | Demuestra Create, Read, Update y Delete con un documento temporal. |
+| `mongodb/04_consultas_y_agregaciones.js` | Valorización, alertas de reposición y resumen por categoría. |
+| `docs/EP3_MONGODB.md` | Informe: contexto, comparación SQL/NoSQL, modelo, CRUD, desafíos, conclusión, anexos y guion de presentación. |
 
-## 🧩 Objetos PL/SQL incluidos
+## Ejecución MongoDB
 
-- **Funciones:** `fn_calcular_inversion_reposicion` calcula el monto sugerido para reponer; `fn_valorizacion_total_bodega` calcula el valor del inventario.
-- **Procedimientos:** `sp_generar_alertas_masivas` genera alertas; `sp_reajustar_precios_categoria` permite reajustar precios dentro de las reglas.
-- **Package:** `pkg_gestion_rolly` agrupa funciones y procedimientos públicos e incluye una función privada para validar el precio con descuento.
-- **Triggers:** `trg_auditoria_fila_producto` valida y audita cambios por fila; `trg_auditoria_sentencia_producto` registra operaciones DML a nivel de sentencia.
+Requisitos: MongoDB activo y `mongosh` instalado.
 
-## ▶️ Orden de ejecución
+```bash
+mongosh "mongodb://localhost:27017/rolly" mongodb/01_create_model.js
+mongosh "mongodb://localhost:27017/rolly" mongodb/02_seed_data.js
+mongosh "mongodb://localhost:27017/rolly" mongodb/03_crud_demo.js
+mongosh "mongodb://localhost:27017/rolly" mongodb/04_consultas_y_agregaciones.js
+```
 
-Ejecutar los scripts en este orden desde Oracle SQL Developer, conectado al esquema que utilizará el proyecto:
+Los scripts de modelo y carga inicial son repetibles y no eliminan el catálogo. La demostración CRUD elimina solamente el documento temporal `DEMO-CRUD-001`. No se requiere ejecutar los scripts Oracle para la EP3.
 
-1. Abrir `01_tablas_rolly.sql` y ejecutar con **F5 (Run Script)**.
-2. Abrir `02_bloque_plsql.sql` y ejecutar con **F5**.
-3. Abrir `03_objetos_plsql_ev2.sql` y ejecutar con **F5**.
-4. Revisar los resultados en DBMS Output y las consultas de verificación.
+## Decisiones de modelado
 
-> **Importante:** el primer script elimina y vuelve a crear las tablas indicadas si ya existen. Ejecutarlo nuevamente borra los datos de esas tablas. La creación de los archivos en GitHub no ejecuta la base de datos; los scripts deben correrse en Oracle.
+- Los ítems de cada venta se embeben en `ventas.items` porque se consultan junto a la cabecera y deben conservar nombre/precio histórico.
+- Movimientos, alertas y auditoría se separan porque tienen ciclo de vida e historial propios.
+- Se utilizan ObjectId como referencias; MongoDB no impone claves foráneas automáticamente.
+- Los validadores JSON Schema controlan tipos y rangos; las reglas que involucran varias colecciones deben verificarse en la lógica de aplicación.
 
-## 🔎 Verificación
+## Alcance y limitaciones
 
-Al finalizar, consultar `PRODUCTO`, `ALERTAS_REPOSICION` y `BITACORA_AUDITORIA` para revisar los datos, las alertas y los registros de auditoría.
+Esta rama agrega el modelo, datos de ejemplo, CRUD, agregaciones y documentación para la EP3. No incorpora todavía una API ni una interfaz de usuario. La venta transaccional con descuento de stock y registro simultáneo de movimiento requiere implementar transacciones en un replica set o clúster compatible. La auditoría está modelada como colección, pero su captura automática debe integrarse en la lógica de aplicación.
+
+Para el detalle de la pauta, ejemplos y guion, revisar [docs/EP3_MONGODB.md](docs/EP3_MONGODB.md).
