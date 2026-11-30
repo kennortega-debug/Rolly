@@ -1,238 +1,167 @@
-# ROLLY — Adaptación de SQL a MongoDB para Evaluación Parcial N.º 3
+# ROLLY — Modelo documental MongoDB para EP3
 
-## 1. Introducción y contexto de negocio
+## 1. Contexto del negocio
 
-ROLLY es una tienda de zapatillas que necesita administrar su catálogo, controlar existencias, registrar ventas, mantener trazabilidad de movimientos, detectar necesidades de reposición y conservar una bitácora de auditoría. La versión anterior del repositorio implementaba este dominio en Oracle Database mediante SQL y PL/SQL.
+ROLLY es una tienda de calzado que administra modelos de zapatillas y sus variantes comerciales. Un mismo modelo puede ofrecerse en distintas tallas (20–50), colores y cantidades disponibles. Para vender correctamente, el personal necesita consultar la ficha del modelo y conocer la disponibilidad de una combinación talla/color; bodega necesita valorizar el inventario y detectar faltantes por variante.
 
-Esta adaptación incorpora MongoDB como base de datos NoSQL documental. El objetivo de la EP3 es diseñar e implementar un modelo no relacional y demostrar su manipulación mediante operaciones CRUD, tal como solicita la pauta.
+La versión anterior utilizaba Oracle Database y un modelo relacional. En ese diseño, los datos del modelo, marca, categoría, variantes y existencias se representan mediante tablas relacionadas. Al reconstruir la ficha completa o consultar variantes disponibles, la aplicación debe combinar esas entidades mediante JOIN.
 
-### Alcance de esta adaptación
+## 2. Motivo del cambio a MongoDB
 
-- Modelar productos, ventas, movimientos, alertas y auditoría en MongoDB.
-- Aplicar validación de documentos mediante JSON Schema.
-- Definir índices para búsquedas habituales.
-- Cargar los diez productos de ejemplo del modelo relacional.
-- Demostrar Create, Read, Update y Delete con datos de demostración.
-- Generar consultas de valorización, inventario por categoría y alertas de reposición.
+La migración se justifica por el patrón de acceso del catálogo ROLLY: la ficha del modelo y sus variantes normalmente se necesitan juntas. En MongoDB se almacena un documento por modelo de zapatilla y un arreglo variantes con cada combinación de talla, color, stock y stock mínimo.
 
-La entrega no afirma que exista una aplicación web/API conectada a MongoDB: los artefactos incluidos son scripts ejecutables con mongosh y documentación para la demostración académica.
+Esto permite recuperar la ficha completa con una lectura del documento, sin reconstruirla mediante JOIN entre tablas. También permite consultar una combinación exacta mediante operadores de arreglos como $elemMatch y actualizar el stock de una variante mediante arrayFilters.
 
-## 2. Datos a procesar e información relevante
+La decisión no implica que MongoDB sea universalmente más rápido o superior a Oracle. La ventaja esperada se refiere a simplificar el patrón de lectura y actualización del catálogo de ROLLY. No se ha realizado un benchmark de rendimiento.
 
-| Área | Datos de entrada | Información generada |
+### Beneficios para el negocio
+
+1. **Consulta consolidada del catálogo:** una lectura de producto devuelve atributos, precio y todas sus variantes.
+2. **Consulta de disponibilidad por talla y color:** las variantes se filtran dentro del documento del modelo.
+3. **Flexibilidad de atributos:** pueden incorporarse campos como tipo de suela, impermeabilidad, material o edición limitada sin rediseñar todas las colecciones.
+4. **Valorización precisa de bodega:** el cálculo considera las unidades de cada variante multiplicadas por el precio del modelo.
+5. **Trazabilidad de ventas:** cada ítem guarda una fotografía de SKU, nombre, talla, color y precio unitario histórico, aunque el catálogo cambie posteriormente.
+
+## 3. Modelo relacional frente al documental
+
+| Criterio | Oracle relacional | MongoDB documental |
 |---|---|---|
-| Catálogo | SKU, nombre, marca, modelo, talla, color, categoría, precio, stock y mínimo | Inventario disponible y valorización |
-| Ventas | Fecha, estado y productos/cantidades/precios | Total de venta e historial de ítems |
-| Inventario | Producto, tipo, cantidad y stock antes/después | Historial de entradas, salidas y ajustes |
-| Reposición | Stock actual, stock mínimo y precio | Cantidad sugerida, inversión y urgencia |
-| Auditoría | Colección, operación, usuario, fecha y detalle | Trazabilidad de cambios |
+| Producto y variantes | Datos distribuidos en tablas relacionadas | Un documento de modelo con arreglo de variantes |
+| Ficha completa | Puede requerir JOIN | Una lectura del documento |
+| Disponibilidad talla/color | Cruce de tablas de variantes y stock | Filtro con $elemMatch |
+| Actualizar stock | Actualización sobre la fila relacionada | Actualización de elemento del arreglo |
+| Nuevos atributos | Cambios de esquema/tablas según diseño | Campos adicionales en documentos |
+| Detalle histórico de venta | Tabla de detalle relacionada | Arreglo items embebido con snapshot |
 
-### Reglas de negocio conservadas
+Oracle sigue siendo apropiado cuando la prioridad es la integridad referencial estricta y las transacciones complejas entre numerosas entidades. MongoDB se selecciona aquí por la forma en que ROLLY consulta y administra el catálogo de modelos y variantes.
 
-- Precio de producto: CLP $15.000 a $32.000.
-- Stock: 10 a 100 unidades.
-- Talla: 20 a 50.
-- Stock mínimo: 10 a 30 unidades.
-- Estados de venta: ABIERTA, CERRADA o ANULADA.
-- Movimientos: ENTRADA, SALIDA o AJUSTE.
-- Alerta de reposición: productos con stock igual o inferior a 20; el objetivo de reposición es dos veces el stock mínimo.
-- Urgencia ALTA para stock igual o inferior a 15; MEDIA para el resto de los productos bajo el umbral.
+## 4. Diseño documental implementado
 
-## 3. Bases relacionales y no relacionales
+Base de datos: rolly.
 
-### Modelo relacional
+### Colección productos
 
-Una base relacional organiza la información en tablas con filas y columnas. Las relaciones se representan mediante claves primarias y foráneas, y las consultas suelen combinar tablas mediante JOIN. Es apropiada cuando se necesitan relaciones estrictas, integridad referencial y transacciones complejas entre múltiples entidades.
+Un documento representa un modelo comercial. Los atributos comunes y el precio se guardan una sola vez; el arreglo variantes contiene las variantes físicas.
 
-**Ventajas:** integridad referencial, esquema estructurado, SQL estandarizado y transacciones ACID maduras.  
-**Desventajas:** cambios de esquema pueden requerir migraciones; las consultas que reconstruyen agregados relacionados pueden necesitar varios JOIN.
-
-### Modelo no relacional documental
-
-MongoDB almacena documentos BSON agrupados en colecciones. Los documentos de una colección pueden tener estructura flexible, con validadores opcionales para imponer reglas. Los datos relacionados que se consultan juntos pueden embebirse en un mismo documento; los datos con crecimiento independiente pueden mantenerse en colecciones separadas y relacionarse por ObjectId.
-
-**Ventajas:** estructura flexible, documentos cercanos al dominio, embebido de datos consultados juntos y escalabilidad horizontal.  
-**Desventajas:** la integridad referencial entre colecciones no se impone automáticamente; la duplicación exige definir una estrategia de actualización; el diseño incorrecto puede producir documentos grandes o inconsistencias.
-
-### Comparación y aplicabilidad
-
-| Criterio | Relacional (Oracle) | Documental (MongoDB) |
-|---|---|---|
-| Unidad principal | Fila en tabla | Documento BSON |
-| Relaciones | PK/FK y JOIN | Embebidos o referencias |
-| Esquema | Definido por tablas | Flexible, con validación opcional |
-| Consultas | SQL | MQL y agregaciones |
-| Consistencia | Transacciones ACID | Atomicidad por documento y transacciones multidocumento en despliegues compatibles |
-| Uso típico | ERP, contabilidad, banca | Catálogos, perfiles, contenido, eventos y aplicaciones con datos variables |
-
-Para ROLLY, MongoDB resulta conveniente porque una venta contiene un conjunto de líneas que normalmente se consulta junto con la cabecera. Por ello, los ítems se embeben en el documento de venta. El historial de movimientos y la auditoría crecen independientemente, por lo que se conservan en colecciones separadas. Los productos se referencian mediante ObjectId desde ventas, movimientos y alertas; en las líneas de venta también se guarda una copia de SKU, nombre y precio como fotografía histórica de la operación.
-
-No se sostiene que MongoDB sea siempre superior a Oracle: si el requisito principal fuera integridad referencial estricta y transacciones complejas entre muchas entidades, el modelo relacional seguiría siendo una alternativa adecuada.
-
-## 4. Tipos de modelos NoSQL y elección
-
-- **Clave-valor:** pares clave/valor; útil para caché y sesiones.
-- **Documental:** documentos JSON/BSON; útil para catálogos y agregados de negocio.
-- **Columnar o familias de columnas:** datos distribuidos por familias; útil para grandes volúmenes analíticos.
-- **Grafos:** nodos y aristas; útil para redes y relaciones complejas.
-
-Se elige el modelo documental de MongoDB porque los atributos del catálogo pueden evolucionar y una venta se representa naturalmente como un documento con ítems embebidos.
-
-## 5. Modelo MongoDB implementado
-
-Base de datos: `rolly`.
-
-| Colección | Contenido | Estrategia |
-|---|---|---|
-| `productos` | Catálogo, precio, talla y stock | Documento independiente |
-| `ventas` | Cabecera y arreglo `items` | Ítems embebidos; referencia al producto |
-| `movimientos_inventario` | Entradas, salidas y ajustes | Colección independiente con `productoId` |
-| `alertas_reposicion` | Stock detectado, sugerencia, inversión y urgencia | Colección independiente |
-| `auditoria` | Operación, usuario, fecha y detalle | Colección independiente |
-
-### Ejemplo de documento de producto
-
-```javascript
+~~~javascript
 {
-  _id: ObjectId("..."),
   sku: "ROLLY-001",
   nombre: "Zapatilla urbana clásica",
   marca: "Rolly",
   modelo: "Urban One",
-  talla: 40,
-  color: "Blanco",
   categoria: "Urbana",
   precio: 19990,
-  stock: 35,
-  stockMinimo: 10,
+  atributos: { material: "Sintético", tipoSuela: "Goma" },
+  variantes: [
+    { talla: 39, color: "Blanco", stock: 20, stockMinimo: 10 },
+    { talla: 40, color: "Blanco", stock: 35, stockMinimo: 10 },
+    { talla: 41, color: "Negro", stock: 18, stockMinimo: 10 }
+  ],
   activo: true,
   createdAt: ISODate("...")
 }
-```
+~~~
 
-### Ejemplo de venta con ítems embebidos
+El SKU identifica el modelo. La combinación talla/color identifica una variante dentro del documento. El stock es propio de cada variante; no se mantiene un stock global duplicado en el modelo.
 
-```javascript
-{
-  numero: "V-0001",
-  fecha: ISODate("..."),
-  estado: "CERRADA",
-  items: [{
-    productoId: ObjectId("..."),
-    sku: "ROLLY-001",
-    nombre: "Zapatilla urbana clásica",
-    cantidad: 2,
-    precioUnitario: 19990,
-    subtotal: 39980
-  }],
-  total: 39980
-}
-```
+### Colección ventas
 
-Los validadores JSON Schema establecen campos obligatorios, tipos, rangos de precio/stock/talla y valores permitidos para estados, movimientos y urgencias. Se crean índices únicos para SKU y número de venta, y compuestos para búsquedas de categoría/stock e historial por producto/fecha.
+La cabecera y el arreglo items se almacenan juntos. Cada ítem incluye productoId como referencia y conserva SKU, nombre, talla, color y precio unitario como fotografía histórica de la venta.
 
-## 6. Manipulación CRUD
+### Colecciones independientes
 
-Los scripts se ejecutan en orden:
+- movimientos_inventario: movimientos por producto y variante (talla/color), con stock anterior y nuevo.
+- alertas_reposicion: alertas identificadas por producto y variante.
+- auditoria: registro de operaciones, usuario, fecha y detalle.
 
-1. `mongodb/01_create_model.js`: crea o actualiza colecciones, validadores e índices; no elimina datos.
-2. `mongodb/02_seed_data.js`: inserta/actualiza diez productos mediante upsert por SKU; puede repetirse.
-3. `mongodb/03_crud_demo.js`: demuestra Create, Read, Update y Delete sobre un producto temporal `DEMO-CRUD-001`; elimina solo ese documento temporal.
-4. `mongodb/04_consultas_y_agregaciones.js`: calcula valorización, genera alertas y agrupa inventario por categoría.
+Estas colecciones mantienen su propio historial y ciclo de vida.
 
-### Ejemplos CRUD
+## 5. Reglas y validaciones
 
-**Create**
-```javascript
-db.productos.insertOne({
-  sku: "ROLLY-011", nombre: "Zapatilla de prueba", marca: "Rolly",
-  modelo: "Demo", talla: 40, color: "Negro", categoria: "Urbana",
-  precio: 18000, stock: 20, stockMinimo: 10, activo: true,
-  createdAt: new Date()
-});
-```
+- Precio por modelo: CLP $15.000 a $32.000.
+- Talla: 20 a 50.
+- Stock por variante: 0 a 100 unidades. Se permite cero para representar una variante agotada.
+- Stock mínimo por variante: 10 a 30 unidades.
+- Alerta: variante con stock igual o inferior a 20.
+- Objetivo de reposición: dos veces el stock mínimo.
+- Urgencia ALTA: stock igual o inferior a 15; MEDIA: resto de variantes bajo el umbral.
+- Estados de venta: ABIERTA, CERRADA o ANULADA.
+- Tipos de movimiento: ENTRADA, SALIDA o AJUSTE.
 
-**Read**
-```javascript
-db.productos.find({ categoria: "Urbana", stock: { $lte: 20 } });
-```
+Los validadores JSON Schema controlan campos, tipos y rangos. Los índices incluyen SKU único, categoría/stock, talla/color, número de venta único e historial por producto/variante/fecha.
 
-**Update**
-```javascript
-db.productos.updateOne(
-  { sku: "ROLLY-011" },
-  { $set: { precio: 19000, color: "Azul" } }
-);
-```
+## 6. Scripts y demostraciones
 
-**Delete**
-```javascript
-db.productos.deleteOne({ sku: "ROLLY-011" });
-```
+Ejecutar desde la raíz del repositorio, con MongoDB activo y mongosh instalado:
 
-### Información generada
-
-La agregación de valorización calcula la suma de stock por precio. La generación de alertas busca productos activos con stock <= 20, calcula cuánto falta para llegar a dos veces el stock mínimo y multiplica esa cantidad por el precio. La urgencia es ALTA cuando el stock es <= 15 y MEDIA en los demás casos bajo umbral.
-
-### Desafíos y decisiones
-
-- **Relaciones:** MongoDB no aplica claves foráneas; los scripts conservan ObjectId como referencias y deben validar que el producto exista al registrar ventas o movimientos.
-- **Duplicación en ventas:** SKU, nombre y precio se copian dentro del ítem para conservar el dato histórico aunque cambie el catálogo.
-- **Validación:** JSON Schema valida la forma y rangos del documento, pero no reemplaza reglas que dependen de otras colecciones.
-- **Atomicidad:** una actualización de un documento es atómica. Para descontar stock y registrar venta/movimiento como una sola unidad se debe implementar una transacción en un replica set o clúster compatible; esa integración transaccional no se declara implementada por estos scripts.
-- **Auditoría:** la colección está modelada, pero la escritura automática de auditoría desde una aplicación no está conectada en esta entrega; los eventos deben insertarse explícitamente desde el flujo que realice la operación.
-
-## 7. Conclusión e impacto
-
-La adaptación conserva el dominio de ROLLY y lo representa mediante documentos. MongoDB permite almacenar la venta con sus líneas embebidas y mantener por separado el catálogo, movimientos, alertas y auditoría. Los validadores protegen reglas básicas, los índices apoyan consultas frecuentes y las agregaciones generan indicadores útiles para inventario y reposición.
-
-El impacto esperado es facilitar la consulta del catálogo, conocer la valorización de bodega y anticipar reposiciones. Como mejoras futuras se recomienda integrar una API, transacciones para ventas y stock, auditoría automática, autenticación/autorización, pruebas automatizadas y despliegue administrado.
-
-## 8. Anexos y ejecución
-
-### Requisitos
-
-- MongoDB Community Server o MongoDB Atlas.
-- MongoDB Shell (`mongosh`).
-- Acceso a una base de datos llamada `rolly`.
-
-### Ejecución local
-
-Desde la raíz del repositorio, con MongoDB local activo:
-
-```bash
+~~~bash
 mongosh "mongodb://localhost:27017/rolly" mongodb/01_create_model.js
 mongosh "mongodb://localhost:27017/rolly" mongodb/02_seed_data.js
 mongosh "mongodb://localhost:27017/rolly" mongodb/03_crud_demo.js
 mongosh "mongodb://localhost:27017/rolly" mongodb/04_consultas_y_agregaciones.js
-```
+~~~
 
-En MongoDB Atlas, reemplazar la URI local por la cadena de conexión entregada por Atlas, sin publicar credenciales en Git.
+| Script | Propósito |
+|---|---|
+| mongodb/01_create_model.js | Crea/actualiza las cinco colecciones, validadores e índices; no borra datos. |
+| mongodb/02_seed_data.js | Inserta/actualiza diez modelos con varias variantes por SKU (upsert repetible). |
+| mongodb/03_crud_demo.js | Demuestra CREATE, READ, UPDATE de una variante con arrayFilters y DELETE de un modelo temporal. |
+| mongodb/04_consultas_y_agregaciones.js | Consulta ficha consolidada, disponibilidad talla/color, valorización, alertas por variante y resumen por categoría. |
 
-### Verificación manual
+### Consultas representativas
 
-```javascript
-db.getCollectionNames()
-db.productos.countDocuments()
-db.productos.find().pretty()
-db.alertas_reposicion.find().pretty()
-db.productos.aggregate([
-  { $group: { _id: null, valorizacion: { $sum: { $multiply: ["$stock", "$precio"] } } } }
-])
-```
+Ficha de catálogo en una lectura:
 
-Los resultados efectivos deben capturarse desde la instancia MongoDB utilizada para la presentación. La creación de los archivos en GitHub no ejecuta los scripts ni constituye evidencia de resultados reales.
+~~~javascript
+db.productos.findOne(
+  { sku: "ROLLY-001" },
+  { sku: 1, nombre: 1, precio: 1, atributos: 1, variantes: 1 }
+);
+~~~
 
-## 9. Guion de presentación ejecutiva
+Disponibilidad de una combinación:
 
-La presentación debe cubrir los criterios de la situación evaluativa 2: problema y contexto, datos e información, diferencias SQL/NoSQL, justificación del modelo, demostración CRUD y conclusión.
+~~~javascript
+db.productos.find({
+  variantes: { $elemMatch: { talla: 40, color: "Blanco", stock: { $gt: 0 } } }
+});
+~~~
 
-1. **Problema ROLLY:** catálogo y control de stock; riesgo de quiebres y falta de trazabilidad.
-2. **Datos del negocio:** productos, ventas, movimientos, alertas y auditoría.
-3. **SQL vs NoSQL:** tablas/relaciones frente a documentos/colecciones; ventajas y límites.
-4. **Modelo MongoDB:** mostrar las cinco colecciones y explicar por qué los ítems de venta se embeben.
-5. **CRUD en vivo:** ejecutar script y mostrar CREATE, READ, UPDATE y DELETE.
-6. **Consultas e impacto:** valorización de inventario y alertas de reposición.
-7. **Conclusión y mejoras:** beneficios, límites y siguientes pasos.
+Actualización del stock de una variante:
 
-La pauta asigna 40% de la evaluación a la entrega de encargo y 60% a la presentación. En la rúbrica, los indicadores IE3.1.1, IE3.2.1 e IE3.3.1 corresponden al informe (10%, 15%, 15%); IE3.1.2, IE3.2.2 e IE3.3.2 corresponden a la presentación (20%, 20%, 20%). La demostración debe ejecutarse y explicarse, no limitarse a mostrar código.
+~~~javascript
+db.productos.updateOne(
+  { sku: "ROLLY-001" },
+  { $inc: { "variantes.$[v].stock": -1 } },
+  { arrayFilters: [{ "v.talla": 40, "v.color": "Blanco", "v.stock": { $gt: 0 } }] }
+);
+~~~
+
+La actualización anterior ilustra la operación sobre la variante; en producción debe acompañarse de validación de disponibilidad, registro del movimiento y transacción de venta.
+
+## 7. Consideraciones y limitaciones
+
+- MongoDB no impone claves foráneas entre colecciones. La aplicación debe comprobar que productoId exista.
+- Los datos de venta se duplican deliberadamente como snapshot para preservar el precio y la descripción históricos.
+- JSON Schema valida la estructura de cada documento, pero no reglas que dependen de otros documentos.
+- La atomicidad de una actualización individual de producto no equivale a una transacción completa de venta. Descontar stock, registrar venta y crear movimiento como una sola unidad requiere una transacción en un replica set o clúster compatible.
+- La colección de auditoría está modelada, pero no existe todavía una aplicación que capture automáticamente todos los eventos.
+- El arreglo de variantes es adecuado mientras el número de combinaciones por modelo sea acotado. Debe revisarse el diseño si el catálogo crece hasta producir documentos excesivamente grandes.
+- Los scripts incluidos no constituyen una API ni una interfaz de usuario; se ejecutan con mongosh.
+
+## 8. Conclusión
+
+El cambio a MongoDB se fundamenta en una necesidad concreta de ROLLY: consultar y administrar modelos de zapatillas cuyas tallas, colores y existencias forman parte de una misma ficha comercial. El documento con variantes embebidas permite recuperar el catálogo de forma consolidada, filtrar disponibilidad por talla/color, actualizar existencias de una variante y valorizar el inventario mediante agregaciones.
+
+La migración busca reducir la complejidad del patrón de consultas del catálogo y facilitar la incorporación de atributos futuros. La conclusión es una decisión de modelado alineada con el dominio, no una afirmación de superioridad universal ni un resultado de pruebas comparativas de rendimiento.
+
+## 9. Guion de defensa
+
+1. **Problema:** en el modelo relacional, la ficha de un modelo y sus variantes se reconstruyen mediante relaciones entre tablas.
+2. **Necesidad del negocio:** vendedores y bodega consultan continuamente disponibilidad por talla y color.
+3. **Decisión:** MongoDB almacena un documento por modelo y un arreglo de variantes con talla, color, stock y stock mínimo.
+4. **Demostración:** mostrar la ficha consolidada, buscar talla/color, actualizar el stock de una variante y ejecutar CRUD.
+5. **Impacto:** mostrar valorización y alertas calculadas por variante.
+6. **Limitaciones:** explicar referencias entre colecciones, snapshots históricos y necesidad de transacciones para venta y stock.
+
+Los resultados efectivos deben capturarse ejecutando los scripts en una instancia MongoDB. La existencia del código en GitHub no demuestra por sí sola que se haya ejecutado correctamente.
