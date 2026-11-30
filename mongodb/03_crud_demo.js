@@ -1,44 +1,27 @@
-// ROLLY - CRUD sobre modelo y variante embebida.
-// Ejecutar despues de 01_create_model.js y 02_seed_data.js.
-const skuDemo = "DEMO-CRUD-001";
-
-// CREATE: crea un modelo con dos variantes dentro del mismo documento.
-db.productos.updateOne(
-  { sku:skuDemo },
-  { $set:{
-      nombre:"Modelo demostracion CRUD", marca:"Rolly", modelo:"Demo Variant", categoria:"Prueba",
-      precio:18000, atributos:{ tipoSuela:"Goma", impermeable:true },
-      variantes:[{talla:39,color:"Negro",stock:20,stockMinimo:10},{talla:40,color:"Azul",stock:12,stockMinimo:10}],
-      activo:true, updatedAt:new Date()
-    },
-    $setOnInsert:{ createdAt:new Date() }
-  },
-  { upsert:true }
-);
-print("CREATE - documento completo con variantes:");
-printjson(db.productos.findOne({sku:skuDemo}));
-
-// READ: consulta una ficha y proyecta solo variantes con stock disponible.
-print("READ - ficha de producto y variantes:");
-printjson(db.productos.findOne(
-  {sku:skuDemo},
-  {sku:1,nombre:1,marca:1,modelo:1,precio:1,variantes:1}
-));
-print("READ - modelos con alguna variante de talla 40 y color Azul:");
-printjson(db.productos.find(
-  {variantes:{$elemMatch:{talla:40,color:"Azul",stock:{$gt:0}}}},
-  {sku:1,nombre:1,"variantes.$":1}
-).toArray());
-
-// UPDATE: modifica el stock de una combinación concreta talla/color.
-db.productos.updateOne(
-  {sku:skuDemo},
-  {$set:{"variantes.$[v].stock":18,updatedAt:new Date()}},
-  {arrayFilters:[{"v.talla":40,"v.color":"Azul"}]}
-);
-print("UPDATE - variante talla 40 / Azul:");
-printjson(db.productos.findOne({sku:skuDemo}));
-
-// DELETE: elimina exclusivamente el documento temporal de demostración.
-const borrado = db.productos.deleteOne({sku:skuDemo});
-print("DELETE - modelos temporales eliminados: " + borrado.deletedCount);
+// ROLLY - CRUD controlado sobre un modelo temporal y una venta de demostración.
+const skuDemo="DEMO-CRUD-001", numeroVenta="VENTA-DEMO-001";
+const assert=(cond,msg)=>{if(!cond)throw new Error("FALLO CRUD: "+msg);};
+db.productos.deleteOne({sku:skuDemo}); db.ventas.deleteOne({numero:numeroVenta});
+const creado=db.productos.insertOne({sku:skuDemo,nombre:"Modelo demostracion CRUD",marca:"Rolly",modelo:"Demo Variant",categoria:"Prueba",precio:18000,atributos:{tipoSuela:"Goma",impermeable:true},variantes:[{talla:39,color:"Negro",stock:20,stockMinimo:10},{talla:40,color:"Azul",stock:12,stockMinimo:10}],activo:true,createdAt:new Date(),updatedAt:new Date()});
+assert(creado.acknowledged,"CREATE producto no confirmado"); print("CREATE producto: "+creado.insertedId);
+const lectura=db.productos.findOne({sku:skuDemo});
+assert(lectura&&lectura.variantes.length===2,"READ no recuperó dos variantes");
+const disponible=db.productos.findOne({sku:skuDemo,variantes:{$elemMatch:{talla:40,color:"Azul",stock:{$gt:0}}}});
+assert(disponible!==null,"READ de variante disponible no encontró coincidencia"); print("READ ficha y variante 40/Azul: OK");
+const actualizado=db.productos.updateOne({sku:skuDemo,variantes:{$elemMatch:{talla:40,color:"Azul"}}},{$set:{"variantes.$[v].stock":18,updatedAt:new Date()}},{arrayFilters:[{"v.talla":40,"v.color":"Azul"}]});
+assert(actualizado.modifiedCount===1,"UPDATE no modificó documento");
+const despues=db.productos.findOne({sku:skuDemo});
+assert(despues.variantes.find(v=>v.talla===40&&v.color==="Azul").stock===18,"Stock actualizado incorrecto");
+assert(despues.variantes.find(v=>v.talla===39).stock===20,"UPDATE alteró otra variante");
+print("UPDATE talla 40/Azul: stock 12 -> 18; otra variante intacta");
+const venta=db.ventas.insertOne({numero:numeroVenta,fecha:new Date(),estado:"ABIERTA",items:[{productoId:creado.insertedId,sku:skuDemo,nombre:"Modelo demostracion CRUD",talla:40,color:"Azul",cantidad:1,precioUnitario:18000,subtotal:18000}],total:18000});
+assert(venta.acknowledged,"CREATE venta no confirmado");
+assert(db.ventas.findOne({numero:numeroVenta}).items[0].precioUnitario===18000,"READ venta no conservó snapshot");
+db.ventas.updateOne({numero:numeroVenta},{$set:{estado:"CERRADA"}});
+assert(db.ventas.findOne({numero:numeroVenta}).estado==="CERRADA","UPDATE venta falló");
+assert(db.ventas.deleteOne({numero:numeroVenta}).deletedCount===1,"DELETE venta falló");
+print("CRUD venta temporal con snapshot: CREATE / READ / UPDATE / DELETE OK");
+assert(db.productos.deleteOne({sku:skuDemo}).deletedCount===1,"DELETE producto temporal falló");
+assert(db.productos.findOne({sku:skuDemo})===null,"Producto temporal aún existe");
+print("DELETE producto temporal: OK");
+print("RESULTADO: todas las aserciones CRUD finalizaron correctamente.");
