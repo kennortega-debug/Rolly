@@ -1,4 +1,4 @@
-// ROLLY - EP3 MongoDB: modelo documental orientado a catálogo y variantes.
+// ROLLY - MongoDB: modelo documental orientado a catálogo y variantes.
 // Ejecutar: mongosh "mongodb://localhost:27017/rolly" mongodb/01_create_model.js
 // No elimina colecciones ni datos. Los productos agrupan sus variantes en un arreglo.
 
